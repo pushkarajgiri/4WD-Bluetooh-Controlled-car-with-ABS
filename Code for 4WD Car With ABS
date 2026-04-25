@@ -1,0 +1,111 @@
+// CODE FOR 4WD CAR WITH ABS
+#include <Wire.h> 
+#include <LiquidCrystal_I2C.h>
+
+LiquidCrystal_I2C lcd(0x27, 16, 2); 
+
+// Motor Driver Pins
+const int IN1 = 4; const int IN2 = 5;
+const int IN3 = 6; const int IN4 = 7;
+
+// ABS Sensor Pins
+const int TRIG_PIN = 2; const int ECHO_PIN = 3;
+
+// LED Indicator Pins
+const int RED_LED = 8; const int GREEN_LED = 9;
+
+// Variables
+char command = 'S';       
+int distance = 0;
+const int STOP_DISTANCE = 30; 
+
+// Timing variables to prevent lag [New]
+unsigned long lastUpdate = 0;
+const int interval = 50; // Update sensor every 50ms instead of every loop
+
+void setup() {
+  Serial.begin(9600); 
+  pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
+  pinMode(TRIG_PIN, OUTPUT); pinMode(ECHO_PIN, INPUT);
+  pinMode(RED_LED, OUTPUT); pinMode(GREEN_LED, OUTPUT);
+
+  lcd.init();
+  lcd.backlight();
+  lcd.print("System Ready");
+  delay(1000);
+  lcd.clear();
+}
+
+void loop() {
+  // 1. NON-BLOCKING timing for sensor (fixes the 5-10s lag)
+  if (millis() - lastUpdate >= interval) {
+    distance = getDistance();
+    updateDisplay(distance);
+    lastUpdate = millis();
+  }
+
+  // 2. Fast Bluetooth Read
+  if (Serial.available() > 0) {
+    command = Serial.read(); 
+    // Clear buffer to ensure we only act on the LATEST command
+    while(Serial.available() > 0) Serial.read(); 
+  }
+
+  // 3. Logic with instant response
+  if (distance <= STOP_DISTANCE && distance > 0) {
+    digitalWrite(RED_LED, HIGH);
+    digitalWrite(GREEN_LED, LOW);
+
+    if (command == 'F') {
+      stopMotors(); // Forced safety stop
+    } else {
+      executeCommand(command);
+    }
+  } 
+  else {
+    digitalWrite(RED_LED, LOW);
+    digitalWrite(GREEN_LED, HIGH);
+    executeCommand(command);
+  }
+}
+
+// --- Functions (Optimized) ---
+
+int getDistance() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+  
+  // Added a timeout to pulseIn (30000ms) so it doesn't hang if no echo
+  long duration = pulseIn(ECHO_PIN, HIGH, 30000); 
+  if (duration == 0) return 400; // No obstacle
+  return duration * 0.0343 / 2; 
+}
+
+void executeCommand(char cmd) {
+  switch (cmd) {
+    case 'F': forward();   break;
+    case 'B': backward();  break;
+    case 'L': left();      break;
+    case 'R': right();     break;
+    case 'S': stopMotors(); break;
+  }
+}
+
+void updateDisplay(int dist) {
+  lcd.setCursor(0, 0);
+  lcd.print("D:"); lcd.print(dist); lcd.print("cm   ");
+  lcd.setCursor(0, 1);
+  if (dist <= STOP_DISTANCE && dist > 0) lcd.print("ABS: ACTIVE   ");
+  else lcd.print("MODE: DRIVE    ");
+}
+
+void forward()   { digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);  digitalWrite(IN3, LOW);  digitalWrite(IN4, HIGH); }
+void backward()  { digitalWrite(IN1, LOW);  digitalWrite(IN2, HIGH); digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW);  }
+void left()      { digitalWrite(IN1, LOW);  digitalWrite(IN2, HIGH); digitalWrite(IN3, LOW);  digitalWrite(IN4, HIGH); }
+void right()     { digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);  digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW);  }
+void stopMotors(){ digitalWrite(IN1, LOW);  digitalWrite(IN2, LOW);  digitalWrite(IN3, LOW);  digitalWrite(IN4, LOW);  }
+
